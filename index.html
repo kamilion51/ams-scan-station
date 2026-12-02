@@ -97,9 +97,21 @@ textarea{width:100%;min-height:140px;font:13px/1.4 ui-monospace,Menlo,Consolas,m
 .help{font-size:14px;color:var(--muted);margin:0}
 .help b{color:var(--ink)}
 .bar{display:flex;gap:8px;flex-wrap:wrap}
+.verdict .num{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.75}
+#flash{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:50;pointer-events:none;text-align:center;padding:24px;color:#fff;font-family:var(--display);text-transform:uppercase}
+#flash.on{display:flex;animation:flash 1.1s ease-out forwards}
+#flash.pack{background:rgba(12,110,60,.95)}
+#flash.wait{background:rgba(166,104,0,.96)}
+#flash.extra{background:rgba(170,30,24,.96)}
+#flash .mid{font-size:40px;font-weight:700;line-height:1}
+#flash .big{font-size:68px;font-weight:700;line-height:1;overflow-wrap:anywhere}
+#flash .sm{font-family:var(--body);text-transform:none;font-size:18px;font-weight:500;max-width:26ch}
+@keyframes flash{0%{opacity:1}75%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion: reduce){#flash.on{animation-timing-function:steps(1,end)}}
 </style>
 </head>
 <body>
+<div id="flash" aria-hidden="true"><div class="mid" id="flashTag"></div><div class="big" id="flashOrd"></div><div class="sm" id="flashSub"></div></div>
 <main>
   <header>
     <h1>Barcode Scan Station</h1>
@@ -271,7 +283,7 @@ scans = scans.filter((s, i) => !isSerial(s) || scans.findIndex(x => sameCode(x, 
 let dupNote = null;
 
 const TAG = {pack:'Pack it', wait:'Hold', extra:'Extra'};
-let lastState = null;
+let lastState = null, lastInfo = {tag:'', ord:'', sub:''};
 
 function render(){
   const r = compute(orders, scans);
@@ -285,6 +297,7 @@ function render(){
   if (dupNote){
     const hit = r.rows.find(x => sameCode(x.raw, dupNote));
     lastState = 'extra';
+    lastInfo = {tag:'Already scanned', ord:dupNote, sub:hit && hit.order ? 'Counted for ' + hit.order : 'Not counted again'};
     v.className = 'verdict extra';
     v.innerHTML = '<div class="tag">Already scanned</div><div class="what">' + esc(dupNote) + '</div><div class="loc">This piece is already counted' +
       (hit && hit.order ? ' for ' + esc(hit.order) : '') + '. It was not counted again.</div>';
@@ -292,8 +305,9 @@ function render(){
     v.className = 'verdict';
     v.innerHTML = '<div class="tag">No scans yet</div><div class="loc">Start live scan, or type a barcode below. Every piece must be scanned.</div>';
   } else if (last.state === 'extra'){
+    lastInfo = {tag:'Extra', ord:last.sku || last.raw, sub:last.need.length ? 'SKU already filled' : 'Not in the list'};
     v.className = 'verdict extra';
-    v.innerHTML = '<div class="tag">Extra</div><div class="what">' + esc(last.raw) + (last.sku && last.sku !== last.raw ? ' → ' + esc(last.sku) : '') +
+    v.innerHTML = '<div class="num">Scan ' + r.rows.length + '</div><div class="tag">Extra</div><div class="what">' + esc(last.raw) + (last.sku && last.sku !== last.raw ? ' → ' + esc(last.sku) : '') +
       '</div><div class="loc">' + (last.need.length
         ? 'Every order that needs SKU ' + esc(last.sku) + ' already has its piece: ' + last.need.map(esc).join(', ') + '. Check the Scans tab for a piece counted twice.'
         : 'SKU ' + esc(last.sku || last.raw) + ' is not in today\'s list at all. Check the number against the label.') + '</div>';
@@ -301,8 +315,9 @@ function render(){
     const head = last.state === 'pack'
       ? (last.total === 1 ? 'Pack it · single piece' : 'Pack it · order complete ' + last.got + '/' + last.total)
       : 'Hold · ' + last.got + '/' + last.total + ' scanned, set aside';
+    lastInfo = {tag:last.state === 'pack' ? 'Pack it' : 'Hold ' + last.got + '/' + last.total, ord:last.order, sub:last.line.item};
     v.className = 'verdict ' + last.state;
-    v.innerHTML = '<div class="tag">' + head + '</div><div class="ord">' + esc(last.order) + '</div>' +
+    v.innerHTML = '<div class="num">Scan ' + r.rows.length + '</div><div class="tag">' + head + '</div><div class="ord">' + esc(last.order) + '</div>' +
       '<div class="what">' + esc(last.line.item) + '</div>' +
       '<div class="loc">Location: ' + esc(last.line.loc) + ' · scanned ' + esc(last.raw) + '</div>' +
       (last.rest.length ? '<div class="rest"><b>Still missing for this order:</b> ' + last.rest.map(esc).join(' | ') + '</div>' : '');
@@ -329,23 +344,42 @@ function render(){
 
 function say(t, err){ const m = $('msg'); m.textContent = t || ''; m.className = 'msg' + (err ? ' err' : ''); }
 
-/* Sound: high beep = pack, mid = hold, low double = extra. Starts after the first tap. */
-let actx = null;
-function wake(){ try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch(e){} }
-function tone(f, at, len){
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.frequency.value = f; o.connect(g); g.connect(actx.destination);
-  g.gain.setValueAtTime(0.25, actx.currentTime + at); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + at + len);
-  o.start(actx.currentTime + at); o.stop(actx.currentTime + at + len);
+/* Sound. Beeps are small generated audio clips played through media elements, which on
+   iPhone keep playing when the ring switch is on silent. They unlock on the first tap. */
+function wav(parts){
+  const sr = 22050; let n = 0;
+  parts.forEach(p => n += Math.round(sr * p[1] / 1000));
+  const buf = new ArrayBuffer(44 + n * 2), dv = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true);
+  dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); str(36, 'data'); dv.setUint32(40, n * 2, true);
+  let o = 44;
+  parts.forEach(([f, ms]) => {
+    const len = Math.round(sr * ms / 1000);
+    for (let i = 0; i < len; i++){
+      const env = Math.min(1, i / 150, (len - i) / 150);
+      dv.setInt16(o, f ? Math.sin(2 * Math.PI * f * i / sr) * 0.95 * env * 32767 : 0, true); o += 2;
+    }
+  });
+  return URL.createObjectURL(new Blob([buf], {type:'audio/wav'}));
 }
+let SND = null, unlocked = false;
+try { SND = {pack:new Audio(wav([[1047, 90], [0, 30], [1568, 180]])), wait:new Audio(wav([[784, 240]])), extra:new Audio(wav([[220, 200], [0, 80], [220, 300]]))}; } catch(e){ SND = null; }
+function wake(){
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
+  if (unlocked || !SND) return;
+  unlocked = true;
+  Object.values(SND).forEach(a => { try { a.muted = true; const p = a.play(); if (p) p.then(() => { if (a.muted){ a.pause(); a.currentTime = 0; a.muted = false; } }).catch(() => {}); } catch(e){} });
+}
+let flashT = 0;
 function feedback(state){
   try { if (navigator.vibrate) navigator.vibrate(state === 'extra' ? [80, 60, 80] : 50); } catch(e){}
-  try {
-    if (!actx) return;
-    if (state === 'pack') tone(1320, 0, 0.12);
-    else if (state === 'wait') tone(880, 0, 0.12);
-    else { tone(300, 0, 0.14); tone(300, 0.2, 0.14); }
-  } catch(e){}
+  try { const a = SND && SND[state]; if (a){ a.muted = false; a.currentTime = 0; const p = a.play(); if (p) p.catch(() => {}); } } catch(e){}
+  const f = $('flash');
+  $('flashTag').textContent = lastInfo.tag; $('flashOrd').textContent = lastInfo.ord; $('flashSub').textContent = lastInfo.sub;
+  f.className = ''; void f.offsetWidth; f.className = 'on ' + state;
+  clearTimeout(flashT); flashT = setTimeout(() => { f.className = ''; }, 1100);
 }
 function addScan(raw){
   raw = String(raw || '').trim();
