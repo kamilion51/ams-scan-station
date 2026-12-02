@@ -263,6 +263,12 @@ let scans = store.get('scanclose.scans') || [];
 let filter = 'all';
 if (!Array.isArray(orders) || !orders.length) orders = DEFAULT_ORDERS;
 if (!Array.isArray(scans)) scans = [];
+/* A barcode with a serial (R81295-0012) is one physical piece: it can only be counted once.
+   A plain SKU barcode (81295, 0085753) is shared by every piece of that SKU, so repeats are allowed. */
+const isSerial = s => /-\d+$/.test(String(s).trim());
+const sameCode = (a, b) => String(a).trim().toUpperCase() === String(b).trim().toUpperCase();
+scans = scans.filter((s, i) => !isSerial(s) || scans.findIndex(x => sameCode(x, s)) === i);
+let dupNote = null;
 
 const TAG = {pack:'Pack it', wait:'Hold', extra:'Extra'};
 let lastState = null;
@@ -276,7 +282,13 @@ function render(){
 
   const v = $('verdict'), last = r.rows[r.rows.length - 1];
   lastState = last ? last.state : null;
-  if (!last){
+  if (dupNote){
+    const hit = r.rows.find(x => sameCode(x.raw, dupNote));
+    lastState = 'extra';
+    v.className = 'verdict extra';
+    v.innerHTML = '<div class="tag">Already scanned</div><div class="what">' + esc(dupNote) + '</div><div class="loc">This piece is already counted' +
+      (hit && hit.order ? ' for ' + esc(hit.order) : '') + '. It was not counted again.</div>';
+  } else if (!last){
     v.className = 'verdict';
     v.innerHTML = '<div class="tag">No scans yet</div><div class="loc">Start live scan, or type a barcode below. Every piece must be scanned.</div>';
   } else if (last.state === 'extra'){
@@ -336,6 +348,8 @@ function feedback(state){
 function addScan(raw){
   raw = String(raw || '').trim();
   if (!raw) return false;
+  if (isSerial(raw) && scans.some(s => sameCode(s, raw))){ dupNote = raw; render(); feedback('extra'); return 'dup'; }
+  dupNote = null;
   scans.push(raw); store.set('scanclose.scans', scans);
   render(); feedback(lastState);
   return true;
@@ -348,15 +362,15 @@ $('entry').addEventListener('submit', e => {
 });
 $('undoBtn').addEventListener('click', () => {
   if (!scans.length){ say('Nothing to undo.'); return; }
-  const x = scans.pop(); store.set('scanclose.scans', scans); render(); say('Removed last scan: ' + x);
+  const x = scans.pop(); dupNote = null; store.set('scanclose.scans', scans); render(); say('Removed last scan: ' + x);
 });
 $('scanList').addEventListener('click', e => {
   const b = e.target.closest('[data-del]'); if (!b) return;
-  scans.splice(Number(b.dataset.del), 1); store.set('scanclose.scans', scans); render();
+  scans.splice(Number(b.dataset.del), 1); dupNote = null; store.set('scanclose.scans', scans); render();
 });
 let clearArmed = 0;
 $('clearBtn').addEventListener('click', () => {
-  if (Date.now() - clearArmed < 4000){ scans = []; store.set('scanclose.scans', scans); clearArmed = 0; $('clearBtn').textContent = 'Clear all scans'; render(); return; }
+  if (Date.now() - clearArmed < 4000){ scans = []; dupNote = null; store.set('scanclose.scans', scans); clearArmed = 0; $('clearBtn').textContent = 'Clear all scans'; render(); return; }
   clearArmed = Date.now(); $('clearBtn').textContent = 'Sure? Tap again';
   setTimeout(() => { if (clearArmed){ clearArmed = 0; $('clearBtn').textContent = 'Clear all scans'; } }, 4000);
 });
@@ -378,14 +392,14 @@ $('chips').addEventListener('click', e => {
 $('loadBtn').addEventListener('click', () => {
   const rows = parsePasted($('paste').value);
   if (!rows.length){ $('listMsg').textContent = 'No rows found. Columns must be: Order, Item, SKU, Qty, Location.'; $('listMsg').className = 'msg err'; return; }
-  orders = rows; scans = []; label = 'New list ' + new Date().toLocaleDateString('en-GB');
+  orders = rows; scans = []; dupNote = null; label = 'New list ' + new Date().toLocaleDateString('en-GB');
   store.set('scanclose.orders', orders); store.set('scanclose.scans', scans); store.set('scanclose.label', label);
   $('paste').value = ''; $('listMsg').className = 'msg';
   $('listMsg').textContent = rows.length + ' lines loaded. Scans are empty.';
   render();
 });
 $('resetBtn').addEventListener('click', () => {
-  orders = DEFAULT_ORDERS; scans = []; label = DEFAULT_LABEL;
+  orders = DEFAULT_ORDERS; scans = []; dupNote = null; label = DEFAULT_LABEL;
   store.set('scanclose.orders', orders); store.set('scanclose.scans', scans); store.set('scanclose.label', label);
   $('listMsg').className = 'msg'; $('listMsg').textContent = 'The 02-12-26 list is back. Scans are empty.';
   render();
@@ -484,7 +498,7 @@ $('photo').addEventListener('change', async e => {
   img.onload = async () => {
     const code = await readPhoto(img);
     URL.revokeObjectURL(url);
-    if (code){ addScan(code); say('Scanned: ' + code); }
+    if (code){ say(addScan(code) === 'dup' ? 'Already scanned: ' + code + '. Not counted again.' : 'Scanned: ' + code); }
     else if (wasmBroken && !detector) say('The barcode reader did not load on this phone. Type the number instead.', true);
     else say('No barcode found in the photo. Get closer, use good light, or type the number.', true);
   };
@@ -496,7 +510,7 @@ $('photo').addEventListener('change', async e => {
    plain and cleaned. A value is accepted once two reads agree. The same barcode counts
    again only after it has been out of view for GAP ms, so holding a piece still never
    double-counts, and two pieces with the same barcode still count as two. */
-const GAP = 1200;
+const GAP = 2000;
 const LIVE = [[0,0],[0,1.2],[-8,0],[8,0],[-8,1.2],[8,1.2],[0,1],[-16,1.2],[16,1.2],[-16,0],[16,0]];
 let stream = null, loop = 0, step = 0, lastCode = null, lastSeen = 0, cand = null, candAt = 0;
 function region(v){
@@ -518,7 +532,7 @@ async function tick(){
       const now = Date.now();
       if (code === lastCode && now - lastSeen <= GAP){ lastSeen = now; continue; }
       if (cand === code && now - candAt < 2500){
-        cand = null; addScan(code); say('Scanned: ' + code + '. Show the next piece.');
+        cand = null; say(addScan(code) === 'dup' ? 'Already scanned: ' + code + '. Not counted again.' : 'Scanned: ' + code + '. Show the next piece.');
         lastCode = code; lastSeen = now;
       } else { cand = code; candAt = now; step--; }   // read the same view again to confirm
     }
