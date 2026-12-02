@@ -216,7 +216,7 @@ function compute(orders, scans){
     if (l.picked < l.qty) (rest[l.order] = rest[l.order] || []).push(l.item + ' [' + l.loc + ']' + (l.qty - l.picked > 1 ? ' x' + (l.qty - l.picked) : ''));
   });
   rows.forEach(r => {
-    if (!r.line) { r.state = 'extra'; return; }
+    if (!r.line) { r.state = 'extra'; r.need = (bySku[r.sku] || []).map(l => l.order + (l.qty > 1 ? ' x' + l.qty : '')); return; }
     const o = r.line.order;
     r.order = o; r.total = tot[o]; r.got = got[o] || 0; r.rest = rest[o] || [];
     r.state = (r.total === 1 || r.got >= r.total) ? 'pack' : 'wait';
@@ -294,7 +294,9 @@ function render(){
   } else if (last.state === 'extra'){
     v.className = 'verdict extra';
     v.innerHTML = '<div class="tag">Extra</div><div class="what">' + esc(last.raw) + (last.sku && last.sku !== last.raw ? ' → ' + esc(last.sku) : '') +
-      '</div><div class="loc">No open order needs this SKU, or the barcode is wrong.</div>';
+      '</div><div class="loc">' + (last.need.length
+        ? 'Every order that needs SKU ' + esc(last.sku) + ' already has its piece: ' + last.need.map(esc).join(', ') + '. Check the Scans tab for a piece counted twice.'
+        : 'SKU ' + esc(last.sku || last.raw) + ' is not in today\'s list at all. Check the number against the label.') + '</div>';
   } else {
     const head = last.state === 'pack'
       ? (last.total === 1 ? 'Pack it · single piece' : 'Pack it · order complete ' + last.got + '/' + last.total)
@@ -310,7 +312,7 @@ function render(){
   if (!r.rows.length) sl.innerHTML = '<div class="empty">Scanned pieces appear here, newest first.</div>';
   else sl.innerHTML = r.rows.map((x, i) => {
     const top = x.state === 'extra' ? esc(x.raw) : esc(x.order) + ' · ' + x.got + '/' + x.total;
-    const det = x.state === 'extra' ? 'No open order' + (x.sku ? ' (SKU ' + esc(x.sku) + ')' : '')
+    const det = x.state === 'extra' ? (x.need.length ? 'SKU ' + esc(x.sku) + ' already filled in ' + x.need.map(esc).join(', ') : 'SKU ' + esc(x.sku || x.raw) + ' is not in the list')
       : esc(x.line.item) + ' · ' + esc(x.line.loc) + (x.raw !== x.sku ? ' · scanned ' + esc(x.raw) : '');
     return '<div class="row ' + x.state + '" style="margin-bottom:8px"><div class="top">' + (i + 1) + '. ' + top + '</div><span class="pill ' + x.state + '">' + TAG[x.state] +
       '</span><div class="det">' + det + '</div><button type="button" class="small ghost rowbtn" data-del="' + i + '">Remove this scan</button></div>';
