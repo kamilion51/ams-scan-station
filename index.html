@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barcode Scan Close 02-12-26</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one phone column. Verdict card on top, scan controls under the thumb, lists below. */
+:root{
+  --bg:#f1f2f6; --surface:#ffffff; --ink:#161a2b; --muted:#5d6480; --line:#d9dce8;
+  --accent:#27348b; --accent-ink:#ffffff;
+  --ok:#0f7a43; --ok-bg:#d9f2e3; --wait:#8a5a00; --wait-bg:#ffe9b0; --bad:#b3261e; --bad-bg:#fbdcd9;
+  --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#10121c; --surface:#1a1d2c; --ink:#eceef8; --muted:#a1a8c4; --line:#31364d;
+    --accent:#93a0ff; --accent-ink:#10121c;
+    --ok:#6fdc9e; --ok-bg:#12402a; --wait:#ffd166; --wait-bg:#4a3600; --bad:#ff9a92; --bad-bg:#521a17;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#10121c; --surface:#1a1d2c; --ink:#eceef8; --muted:#a1a8c4; --line:#31364d;
+  --accent:#93a0ff; --accent-ink:#10121c;
+  --ok:#6fdc9e; --ok-bg:#12402a; --wait:#ffd166; --wait-bg:#4a3600; --bad:#ff9a92; --bad-bg:#521a17;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.4}
+main{max-width:560px;margin:0 auto;padding:12px 16px 40px;display:flex;flex-direction:column;gap:12px}
+h1{font-family:var(--display);font-weight:700;font-size:26px;letter-spacing:.02em;margin:0;text-transform:uppercase}
+.sub{color:var(--muted);font-size:13px;margin:0}
+.counts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.count{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.count b{display:block;font-family:var(--display);font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
+.count span{font-size:12px;color:var(--muted)}
+
+.verdict{background:var(--surface);border:1px solid var(--line);border-left:10px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.verdict .tag{font-family:var(--display);font-weight:700;font-size:30px;line-height:1.05;text-transform:uppercase;letter-spacing:.01em}
+.verdict .ord{font-family:var(--display);font-weight:700;font-size:44px;line-height:1;font-variant-numeric:tabular-nums}
+.verdict .what{font-weight:500;overflow-wrap:anywhere}
+.verdict .loc,.verdict .rest{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.verdict .rest b{color:var(--ink);font-weight:600}
+.verdict.pack{background:var(--ok-bg);border-color:var(--ok)}
+.verdict.pack .tag{color:var(--ok)}
+.verdict.wait{background:var(--wait-bg);border-color:var(--wait)}
+.verdict.wait .tag{color:var(--wait)}
+.verdict.extra{background:var(--bad-bg);border-color:var(--bad)}
+.verdict.extra .tag{color:var(--bad)}
+.verdict.pack .loc,.verdict.wait .loc,.verdict.extra .loc,.verdict.wait .rest{color:var(--ink)}
+
+.entry{display:flex;gap:8px}
+.entry input{flex:1;min-width:0;font:inherit;font-size:18px;padding:12px;border:2px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
+button,.btn{font:inherit;font-weight:600;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);border-radius:10px;padding:12px 14px;cursor:pointer;text-align:center}
+button.ghost,.btn.ghost{background:var(--surface);color:var(--accent)}
+button.small{padding:6px 10px;font-size:13px;font-weight:500}
+button.danger{border-color:var(--bad);color:var(--bad);background:var(--surface)}
+button:focus-visible,.btn:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.camrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.camrow .btn{display:block}
+.camrow.one{grid-template-columns:1fr}
+#photo{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#cambox{display:none;flex-direction:column;gap:8px}
+#cambox.on{display:flex}
+#video{width:100%;max-height:44vh;border-radius:12px;background:#000;object-fit:cover}
+.msg{font-size:14px;color:var(--muted);min-height:1.4em;margin:0}
+.msg.err{color:var(--bad);font-weight:500}
+
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.tabs button{border:0;border-radius:0;background:transparent;color:var(--muted);padding:10px 4px;font-weight:600}
+.tabs button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink)}
+.panel{display:none;flex-direction:column;gap:8px}
+.panel.on{display:flex}
+.row{background:var(--surface);border:1px solid var(--line);border-left:6px solid var(--line);border-radius:10px;padding:8px 10px;display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:start}
+.row.pack{border-left-color:var(--ok)}
+.row.wait{border-left-color:var(--wait)}
+.row.extra{border-left-color:var(--bad)}
+.row .top{font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.row .det{grid-column:1/-1;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.pill{font-size:12px;font-weight:600;border-radius:999px;padding:2px 8px;white-space:nowrap;align-self:start}
+.pill.pack{background:var(--ok-bg);color:var(--ok)}
+.pill.wait{background:var(--wait-bg);color:var(--wait)}
+.pill.extra{background:var(--bad-bg);color:var(--bad)}
+.pill.none{background:var(--bg);color:var(--muted)}
+.rowbtn{grid-column:1/-1;justify-self:end}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{padding:6px 12px;font-size:13px;border-radius:999px;background:var(--surface);color:var(--accent)}
+.chips button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.empty{color:var(--muted);font-size:14px;padding:8px 2px}
+textarea{width:100%;min-height:140px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:2px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
+.help{font-size:14px;color:var(--muted);margin:0}
+.help b{color:var(--ink)}
+.bar{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Barcode Scan Station</h1>
+    <p class="sub" id="listinfo"></p>
+  </header>
+
+  <section class="counts" aria-label="Live count">
+    <div class="count"><b id="cOrders">0 / 0</b><span>Orders closed</span></div>
+    <div class="count"><b id="cPieces">0 / 0</b><span>Pieces scanned</span></div>
+    <div class="count"><b id="cPartial">0</b><span>Partial orders</span></div>
+  </section>
+
+  <section class="verdict" id="verdict" aria-live="polite"></section>
+
+  <div id="cambox">
+    <video id="video" playsinline muted></video>
+  </div>
+  <div class="camrow">
+    <button type="button" id="camBtn">Start live scan</button>
+    <button type="button" class="ghost" id="undoBtn">Undo last scan</button>
+  </div>
+  <p class="msg" id="msg"></p>
+
+  <form class="entry" id="entry" autocomplete="off">
+    <input id="code" type="text" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="Type barcode or SKU (e.g. 81277)" aria-label="Barcode or SKU">
+    <button type="submit" id="add">Add</button>
+  </form>
+  <div class="camrow one">
+    <label class="btn ghost" for="photo" id="photoLbl" tabindex="0">Scan from a photo</label>
+    <input id="photo" type="file" accept="image/*" capture="environment">
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="scans" aria-selected="true">Scans</button>
+    <button type="button" role="tab" data-tab="orders" aria-selected="false">Orders</button>
+    <button type="button" role="tab" data-tab="list" aria-selected="false">New list</button>
+  </nav>
+
+  <section class="panel on" id="p-scans">
+    <div class="bar">
+      <button type="button" class="small ghost" id="copyBtn">Copy scans</button>
+      <button type="button" class="small danger" id="clearBtn">Clear all scans</button>
+    </div>
+    <div id="scanList"></div>
+  </section>
+
+  <section class="panel" id="p-orders">
+    <div class="chips" id="chips">
+      <button type="button" data-f="all" aria-pressed="true">All</button>
+      <button type="button" data-f="open" aria-pressed="false">Open</button>
+      <button type="button" data-f="partial" aria-pressed="false">Partial</button>
+      <button type="button" data-f="done" aria-pressed="false">Complete</button>
+    </div>
+    <div id="orderList"></div>
+  </section>
+
+  <section class="panel" id="p-list">
+    <p class="help"><b>New day:</b> copy columns A–E from the Excel "Orders" sheet (Order, Item, SKU, Qty, Location) and paste them here. Keep each order's items on consecutive rows. Loading a list clears the current scans.</p>
+    <textarea id="paste" aria-label="New orders list" placeholder="#AMS5001	Blue Formal Shirt - 15	85547	1	Werehouse · 85547"></textarea>
+    <div class="bar">
+      <button type="button" id="loadBtn">Load this list</button>
+      <button type="button" class="ghost" id="resetBtn">Restore the 02-12-26 list</button>
+    </div>
+    <p class="msg" id="listMsg"></p>
+    <p class="help"><b>Rules (same as the sheet):</b> a barcode like R81277-0013 or 0081277 counts as SKU 81277. If a SKU is in a single-piece order, the first scan goes to that order; after that, the order with fewer pieces, then the older one.</p>
+    <p class="help">Scans are saved in this phone's browser only. They will not appear on another phone.</p>
+  </section>
+</main>
+
+<script src="zxing-reader.js"></script>
+<script>
+const DEFAULT_ORDERS = [["#AMS4569", "Tehzeb Blue Waistcoat - M", "76816", 1, "DMTR · 76816"], ["#AMS4823", "Twilight Bottom - M", "86214", 1, "Online Werehouse · 0086214"], ["#AMS4856", "Blue Raglan Sweater - L", "81272", 1, "Werehouse · 81272"], ["#AMS4860", "Ice Blue Raglan Sweater - L", "81274", 1, "Werehouse · 81274"], ["#AMS4862", "Classic Royal Blue Cotton Night Suit - L", "82768", 1, "Werehouse · 82768"], ["#AMS4884", "Blue Solid Formal Shirt - 15", "85547", 1, "Werehouse · 85547"], ["#AMS4895", "Mens Classic Black Crew Sweater - L", "81295", 1, "Saddar · 81295"], ["#AMS4915", "Navy Blue Signature Diagonal Line Shirt - 17", "82091", 1, "Online Werehouse · R82091-0007"], ["#AMS4928", "Classic Light Blue Denim Jeans - 38", "83769", 1, "Saddar · 83769"], ["#AMS4936", "Sky Blue Pinstripe Formal Shirt - 14.5", "87875", 1, "Saddar · 87875"], ["#AMS4944", "Oasis Shirt - L", "87501", 1, "Online Werehouse · 0087501"], ["#AMS4949", "Classic Light Blue Denim Jeans - 38", "83769", 1, "Saddar · 83769"], ["#AMS4959", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "Saddar · 83776"], ["#AMS4967", "Navy Cotton Night Suit - L", "82772", 1, "Saddar · 82772"], ["#AMS4968", "Navy Blue Premium Linen Shirt - XL", "82262", 1, "LOM (Lucky One) · 82262"], ["#AMS4971", "Pastel Navy Micro Check Night Suit - S", "87408", 1, "Werehouse · 87408"], ["#AMS4972", "Ice Blue Raglan Sweater - M", "81278", 1, "Werehouse · 81278"], ["#AMS4973", "Classic Light Blue Denim Jeans - 38", "83769", 1, "Saddar · 83769"], ["#AMS4975", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "Saddar · 83776"], ["#AMS4976", "Loom Porcelain Blue Kurta - L", "82711", 1, "Saddar · 82711"], ["#AMS4987", "Classic Light Blue Denim Jeans - 32", "83766", 1, "40C · 83766"], ["#AMS4988", "Blue Plaid Check Formal Shirt - 15.5", "82146", 1, "40C · 82146"], ["#AMS4989", "Vogue Mens Fragrance 100ML", "80120", 1, "Online Werehouse · 0080120"], ["#AMS4990", "Timeless Mens Fragrance 100ML", "80121", 1, "40C · 80121"], ["#AMS4991", "Ferozi Cotton Night Suit - M", "82785", 1, "Saddar · 82785"], ["#AMS4829", "Classic Mid Blue Denim Jeans - 38", "83763", 1, "Online Werehouse · R83763-0010"], ["#AMS4829", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "Saddar · 83776"], ["#AMS4890", "Geometric Pattern Black Satin Tie", "75336", 1, "Online Werehouse · R75336-0019"], ["#AMS4890", "Dark Grey Solid Formal Shirt - 16", "85555", 1, "Werehouse · 85555"], ["#AMS4946", "Off White Solid Formal Shirt - 15", "85541", 1, "Online Werehouse · 0085541"], ["#AMS4946", "Maism Navy Kurta Pant - M", "85753", 1, "LOM (Lucky One) · 85753"], ["#AMS4961", "Plum Raglan Sweater - L", "81271", 1, "Saddar · 81271"], ["#AMS4961", "Navy Crew Neck Sweater - L", "81299", 1, "Werehouse · 81299"], ["#AMS4965", "Linea Top - L", "83238", 1, "40C · 83238"], ["#AMS4965", "Monovogue Co-ord Set - XL", "83604", 1, "40C · 83604"], ["#AMS4969", "Flutter Shirt - M", "85852", 1, "DMC · 85852"], ["#AMS4969", "Flutter Bottom - M", "86209", 1, "DMC · 86209"], ["#AMS4986", "Stone Crew Neck Sweater - XL", "81294", 1, "Saddar · 81294"], ["#AMS4986", "Coal Black Corduroy Pant - 38", "82799", 1, "DMC · 82799"], ["#AMS4803", "Classic Dark Blue Denim Jeans - 42", "83777", 1, "Online Werehouse · R83777-0020"], ["#AMS4803", "Mid Blue Pinstripe Formal Shirt - 16.5", "87849", 1, "LOM (Lucky One) · 87849"], ["#AMS4803", "White & Black Pinstripe Formal Shirt - 16.5", "87861", 1, "Online Werehouse · 0087861"], ["#AMS4871", "Classic Mid Blue Denim Jeans - 38", "83763", 1, "Online Werehouse · R83763-0019"], ["#AMS4871", "Classic Light Blue Denim Jeans - 38", "83769", 1, "40C · 83769"], ["#AMS4871", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "40C · 83776"], ["#AMS4916", "Red & Grey Striped Cotton Socks", "74715", 1, "Online Werehouse · R74715-0038"], ["#AMS4916", "Green & Grey Striped Cotton Socks", "74716", 1, "Online Werehouse · R74716-0052"], ["#AMS4916", "Ice Blue Raglan Sweater - XL", "81286", 1, "Online Werehouse · R81286-0013"], ["#AMS4927", "Aura Mens Fragrance 100ML", "80117", 1, "Online Werehouse · 0080117"], ["#AMS4927", "Vogue Mens Fragrance 100ML", "80120", 1, "40C · 80120"], ["#AMS4927", "Timeless Mens Fragrance 100ML", "80121", 1, "40C · 80121"], ["#AMS4935", "Vogue Mens Fragrance 100ML", "80120", 1, "40C · 80120"], ["#AMS4935", "Olive Crew Neck Sweater - XL", "81290", 1, "Online Werehouse · R81290-0011"], ["#AMS4935", "Classic Light Blue Denim Jeans - 38", "83769", 1, "DMTR · 83769"], ["#AMS4964", "Vogue Mens Fragrance 100ML", "80120", 1, "40C · 80120"], ["#AMS4964", "Timeless Mens Fragrance 100ML", "80121", 1, "DMTR · 80121"], ["#AMS4964", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "40C · 83776"], ["#AMS4886", "Mens Classic Black Crew Sweater - L", "81295", 1, "Saddar · 81295"], ["#AMS4886", "Royal Blue Formal Super Soft Shirt - 15.5", "82220", 1, "Online Werehouse · R82220-0019"], ["#AMS4886", "White & Black Pinstripe Formal Shirt - 15.5", "87859", 1, "Online Werehouse · 0087859"], ["#AMS4886", "White & Blue Double Pinstripe Shirt - 15.5", "88068", 1, "Online Werehouse · 0088068"], ["#AMS4893", "Navy Acrylic Muffler", "81264", 1, "Werehouse · 81264"], ["#AMS4893", "Blocette Shirt + Bottom - L", "86054", 1, "Online Werehouse · 0086054"], ["#AMS4893", "Core Pink Linen Shirt - M", "87516", 1, "Online Werehouse · 0087516"], ["#AMS4893", "Sky Blue Pinstripe Formal Shirt - 16", "87878", 1, "Online Werehouse · 0087878"], ["#AMS4963", "Blue Plaid Check Formal Shirt - 15.5", "82146", 1, "40C · 82146"], ["#AMS4963", "Light Blue Mid Stripe Formal Shirt - 15", "82183", 1, "Saddar · 82183"], ["#AMS4963", "Off White Premium Solid Cotton Shirt - 15.5", "82301", 1, "40C · 82301"], ["#AMS4963", "Dark Grey Solid Formal Shirt - 15.5", "85554", 1, "Werehouse · 85554"], ["#AMS4982", "81163", "81163", 1, "Saddar · 81163"], ["#AMS4982", "Navy Crew Neck Sweater - L", "81299", 1, "Saddar · 81299"], ["#AMS4982", "Navy Blue Plaid Check Formal Shirt - 15", "82133", 1, "Saddar · 82133"], ["#AMS4982", "82283", "82283", 1, "Saddar · 82283"], ["#AMS4759", "Formal Denim Blue Dress Pant - 34", "77007", 1, "DMC · 77007"], ["#AMS4759", "ZIVEN - Linen Ink Black Shirt - S", "81144", 1, "Werehouse · 81144"], ["#AMS4759", "Mens Acrylic Brown Muffler", "81262", 1, "Werehouse · 81262"], ["#AMS4759", "Navy Acrylic Muffler", "81264", 1, "Werehouse · 81264"], ["#AMS4759", "Pants Bottom - M", "87277", 1, "Werehouse · 87277"], ["#AMS4852", "Plum Raglan Sweater - L", "81271", 1, "Saddar · 81271"], ["#AMS4852", "Classic Mid Blue Denim Jeans - 34", "83761", 1, "Online Werehouse · R83761-0044"], ["#AMS4852", "Classic Light Blue Denim Jeans - 36", "83768", 1, "Online Werehouse · R83768-0015"], ["#AMS4852", "Dark Grey Solid Formal Shirt - 15.5", "85554", 1, "Werehouse · 85554"], ["#AMS4852", "Navy Solid Formal Shirt - 15.5", "85560", 1, "Werehouse · 85560"], ["#AMS4897", "Classic Ocean Blue Slim Fit Chinos - 38", "79797", 1, "Online Werehouse · R79797-0009"], ["#AMS4897", "Classic Chino Navy - 38", "80740", 1, "Online Werehouse · R80740-0007"], ["#AMS4897", "Classic Mid Blue Denim Jeans - 40", "83764", 1, "Online Werehouse · R83764-0013"], ["#AMS4897", "Classic Light Blue Denim Jeans - 40", "83770", 1, "Online Werehouse · R83770-0005"], ["#AMS4897", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "40C · 83776"], ["#AMS4902", "Vogue Mens Fragrance 100ML", "80120", 1, "Online Werehouse · 0080120"], ["#AMS4902", "Timeless Mens Fragrance 100ML", "80121", 1, "Online Werehouse · 0080121"], ["#AMS4902", "Timeless Mens Fragrance 100ML", "80121", 1, "Online Werehouse · 0080121"], ["#AMS4902", "Olive Crew Neck Sweater - M", "81288", 1, "Online Werehouse · R81288-0022"], ["#AMS4902", "Cuban Collar Olive Shirt - S", "82914", 1, "Online Werehouse · R82914-0009"], ["#AMS4730", "Tehzeb Electric Blue Waistcoat - M", "76820", 1, "Online Werehouse · R76820-0030"], ["#AMS4730", "Vogue Mens Fragrance 100ML", "80120", 1, "Online Werehouse · 0080120"], ["#AMS4730", "Timeless Mens Fragrance 100ML", "80121", 1, "DMC · 80121"], ["#AMS4730", "Blue Plaid Check Formal Shirt - 16", "82147", 1, "40C · 82147"], ["#AMS4730", "Powder Blue Mid Stripe Formal Shirt - 16", "82179", 1, "40C · 82179"], ["#AMS4730", "Powder Blue Premium Oxford Button Down Shirt - S", "82329", 1, "DMTR · 82329"], ["#AMS4730", "Grey Premium Oxford Button Down Shirt - S", "82333", 1, "40C · 82333"], ["#AMS4730", "Classic Dark Blue Denim Jeans - 40", "83776", 1, "40C · 83776"], ["#AMS4730", "Linen Loom Purple Grey Waistcoat - M", "85839", 1, "Saddar · 85839"], ["#AMS4730", "Loomvera Grey Waistcoat - M", "86402", 1, "DMC · 86402"]];
+const DEFAULT_LABEL = "02-12-26 close list";
+
+//<logic>
+function normSku(v){
+  const s = String(v == null ? '' : v).trim();
+  return /^\d+(\.\d+)?$/.test(s) ? String(Number(s)) : s.toUpperCase();
+}
+// Same rule as the sheet's "Generic SKU" column: drop everything after "-",
+// drop one or two leading letters, then read as a number (leading zeros go).
+function genericSku(raw){
+  let s = String(raw == null ? '' : raw).trim();
+  const i = s.indexOf('-');
+  if (i >= 0) s = s.slice(0, i);
+  const isD = c => c >= '0' && c <= '9';
+  if (s.length && !isD(s[0])) s = (s.length > 1 && !isD(s[1])) ? s.slice(2) : s.slice(1);
+  return normSku(s);
+}
+// orders: [[order,item,sku,qty,location],...]  scans: [raw,...] oldest first
+function compute(orders, scans){
+  const tot = {}, first = {};
+  orders.forEach((o, i) => { tot[o[0]] = (tot[o[0]] || 0) + o[3]; if (!(o[0] in first)) first[o[0]] = i; });
+  const lines = orders.map((o, i) => ({order:o[0], item:o[1], sku:normSku(o[2]), qty:o[3], loc:o[4], idx:i, key:tot[o[0]] * 100000 + i}));
+  const bySku = {};
+  lines.forEach(l => { (bySku[l.sku] = bySku[l.sku] || []).push(l); });
+  Object.values(bySku).forEach(a => {
+    a.sort((x, y) => x.key - y.key);
+    let n = 1;
+    a.forEach(l => { l.start = n; l.end = n + l.qty - 1; n += l.qty; });
+  });
+  const seen = {}, got = {};
+  const rows = scans.map(raw => {
+    const sku = genericSku(raw);
+    const n = seen[sku] = (seen[sku] || 0) + 1;
+    const line = (bySku[sku] || []).find(l => l.start <= n && n <= l.end) || null;
+    if (line) got[line.order] = (got[line.order] || 0) + 1;
+    return {raw:String(raw), sku, line};
+  });
+  const rest = {};
+  lines.forEach(l => {
+    const c = seen[l.sku] || 0;
+    l.picked = Math.min(l.qty, Math.max(0, Math.min(l.end, c) - l.start + 1));
+    if (l.picked < l.qty) (rest[l.order] = rest[l.order] || []).push(l.item + ' [' + l.loc + ']' + (l.qty - l.picked > 1 ? ' x' + (l.qty - l.picked) : ''));
+  });
+  rows.forEach(r => {
+    if (!r.line) { r.state = 'extra'; return; }
+    const o = r.line.order;
+    r.order = o; r.total = tot[o]; r.got = got[o] || 0; r.rest = rest[o] || [];
+    r.state = (r.total === 1 || r.got >= r.total) ? 'pack' : 'wait';
+  });
+  const summary = Object.keys(tot).sort((a, b) => tot[a] - tot[b] || first[a] - first[b]).map(o => {
+    const g = got[o] || 0;
+    return {order:o, total:tot[o], got:g, rest:rest[o] || [], status: g >= tot[o] ? 'done' : g > 0 ? 'partial' : 'none'};
+  });
+  return {
+    rows, summary,
+    ordersDone: summary.filter(s => s.status === 'done').length,
+    ordersTotal: summary.length,
+    partial: summary.filter(s => s.status === 'partial').length,
+    piecesGot: summary.reduce((a, s) => a + s.got, 0),
+    piecesTotal: summary.reduce((a, s) => a + s.total, 0)
+  };
+}
+function parsePasted(text){
+  const out = [];
+  String(text).split(/\r?\n/).forEach(line => {
+    if (!line.trim()) return;
+    let c = line.split('\t');
+    if (c.length < 3) c = line.split(',');
+    c = c.map(x => x.trim());
+    if (c.length < 3 || !c[0] || !c[2]) return;
+    const q = c[3] === undefined || c[3] === '' ? 1 : Number(c[3]);
+    if (!isFinite(q) || q < 1) return;            // header row or bad qty
+    out.push([c[0], c[1] || c[2], c[2], Math.round(q), c[4] || '']);
+  });
+  return out;
+}
+//</logic>
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const store = {
+  get(k){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch(e){ return null; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+
+let orders = store.get('scanclose.orders') || DEFAULT_ORDERS;
+let label = store.get('scanclose.label') || DEFAULT_LABEL;
+let scans = store.get('scanclose.scans') || [];
+let filter = 'all';
+if (!Array.isArray(orders) || !orders.length) orders = DEFAULT_ORDERS;
+if (!Array.isArray(scans)) scans = [];
+
+const TAG = {pack:'Pack it', wait:'Hold', extra:'Extra'};
+let lastState = null;
+
+function render(){
+  const r = compute(orders, scans);
+  $('listinfo').textContent = label + ' · ' + r.ordersTotal + ' orders · ' + r.piecesTotal + ' pieces';
+  $('cOrders').textContent = r.ordersDone + ' / ' + r.ordersTotal;
+  $('cPieces').textContent = r.piecesGot + ' / ' + r.piecesTotal;
+  $('cPartial').textContent = r.partial;
+
+  const v = $('verdict'), last = r.rows[r.rows.length - 1];
+  lastState = last ? last.state : null;
+  if (!last){
+    v.className = 'verdict';
+    v.innerHTML = '<div class="tag">No scans yet</div><div class="loc">Start live scan, or type a barcode below. Every piece must be scanned.</div>';
+  } else if (last.state === 'extra'){
+    v.className = 'verdict extra';
+    v.innerHTML = '<div class="tag">Extra</div><div class="what">' + esc(last.raw) + (last.sku && last.sku !== last.raw ? ' → ' + esc(last.sku) : '') +
+      '</div><div class="loc">No open order needs this SKU, or the barcode is wrong.</div>';
+  } else {
+    const head = last.state === 'pack'
+      ? (last.total === 1 ? 'Pack it · single piece' : 'Pack it · order complete ' + last.got + '/' + last.total)
+      : 'Hold · ' + last.got + '/' + last.total + ' scanned, set aside';
+    v.className = 'verdict ' + last.state;
+    v.innerHTML = '<div class="tag">' + head + '</div><div class="ord">' + esc(last.order) + '</div>' +
+      '<div class="what">' + esc(last.line.item) + '</div>' +
+      '<div class="loc">Location: ' + esc(last.line.loc) + ' · scanned ' + esc(last.raw) + '</div>' +
+      (last.rest.length ? '<div class="rest"><b>Still missing for this order:</b> ' + last.rest.map(esc).join(' | ') + '</div>' : '');
+  }
+
+  const sl = $('scanList');
+  if (!r.rows.length) sl.innerHTML = '<div class="empty">Scanned pieces appear here, newest first.</div>';
+  else sl.innerHTML = r.rows.map((x, i) => {
+    const top = x.state === 'extra' ? esc(x.raw) : esc(x.order) + ' · ' + x.got + '/' + x.total;
+    const det = x.state === 'extra' ? 'No open order' + (x.sku ? ' (SKU ' + esc(x.sku) + ')' : '')
+      : esc(x.line.item) + ' · ' + esc(x.line.loc) + (x.raw !== x.sku ? ' · scanned ' + esc(x.raw) : '');
+    return '<div class="row ' + x.state + '" style="margin-bottom:8px"><div class="top">' + (i + 1) + '. ' + top + '</div><span class="pill ' + x.state + '">' + TAG[x.state] +
+      '</span><div class="det">' + det + '</div><button type="button" class="small ghost rowbtn" data-del="' + i + '">Remove this scan</button></div>';
+  }).reverse().join('');
+
+  const list = r.summary.filter(s => filter === 'all' || (filter === 'open' ? s.status !== 'done' : s.status === filter));
+  const P = {done:['pack','Complete'], partial:['wait','Partial'], none:['none','Open']};
+  $('orderList').innerHTML = list.length ? list.map(s =>
+    '<div class="row ' + (s.status === 'done' ? 'pack' : s.status === 'partial' ? 'wait' : '') + '" style="margin-bottom:8px"><div class="top">' + esc(s.order) + ' · ' + s.got + '/' + s.total +
+    '</div><span class="pill ' + P[s.status][0] + '">' + P[s.status][1] + '</span>' +
+    (s.rest.length ? '<div class="det">Missing: ' + s.rest.map(esc).join(' | ') + '</div>' : '') + '</div>').join('')
+    : '<div class="empty">No orders in this filter.</div>';
+}
+
+function say(t, err){ const m = $('msg'); m.textContent = t || ''; m.className = 'msg' + (err ? ' err' : ''); }
+
+/* Sound: high beep = pack, mid = hold, low double = extra. Starts after the first tap. */
+let actx = null;
+function wake(){ try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch(e){} }
+function tone(f, at, len){
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = f; o.connect(g); g.connect(actx.destination);
+  g.gain.setValueAtTime(0.25, actx.currentTime + at); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + at + len);
+  o.start(actx.currentTime + at); o.stop(actx.currentTime + at + len);
+}
+function feedback(state){
+  try { if (navigator.vibrate) navigator.vibrate(state === 'extra' ? [80, 60, 80] : 50); } catch(e){}
+  try {
+    if (!actx) return;
+    if (state === 'pack') tone(1320, 0, 0.12);
+    else if (state === 'wait') tone(880, 0, 0.12);
+    else { tone(300, 0, 0.14); tone(300, 0.2, 0.14); }
+  } catch(e){}
+}
+function addScan(raw){
+  raw = String(raw || '').trim();
+  if (!raw) return false;
+  scans.push(raw); store.set('scanclose.scans', scans);
+  render(); feedback(lastState);
+  return true;
+}
+
+$('entry').addEventListener('submit', e => {
+  e.preventDefault(); wake();
+  if (addScan($('code').value)) { $('code').value = ''; say(''); }
+  $('code').focus();
+});
+$('undoBtn').addEventListener('click', () => {
+  if (!scans.length){ say('Nothing to undo.'); return; }
+  const x = scans.pop(); store.set('scanclose.scans', scans); render(); say('Removed last scan: ' + x);
+});
+$('scanList').addEventListener('click', e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  scans.splice(Number(b.dataset.del), 1); store.set('scanclose.scans', scans); render();
+});
+let clearArmed = 0;
+$('clearBtn').addEventListener('click', () => {
+  if (Date.now() - clearArmed < 4000){ scans = []; store.set('scanclose.scans', scans); clearArmed = 0; $('clearBtn').textContent = 'Clear all scans'; render(); return; }
+  clearArmed = Date.now(); $('clearBtn').textContent = 'Sure? Tap again';
+  setTimeout(() => { if (clearArmed){ clearArmed = 0; $('clearBtn').textContent = 'Clear all scans'; } }, 4000);
+});
+$('copyBtn').addEventListener('click', () => {
+  const t = scans.join('\n');
+  const done = ok => { $('copyBtn').textContent = ok ? 'Copied' : 'Could not copy'; setTimeout(() => $('copyBtn').textContent = 'Copy scans', 1500); };
+  try { navigator.clipboard.writeText(t).then(() => done(true), () => done(false)); } catch(e){ done(false); }
+});
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
+  ['scans','orders','list'].forEach(t => $('p-' + t).classList.toggle('on', t === b.dataset.tab));
+}));
+$('chips').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  filter = b.dataset.f;
+  document.querySelectorAll('#chips button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+});
+$('loadBtn').addEventListener('click', () => {
+  const rows = parsePasted($('paste').value);
+  if (!rows.length){ $('listMsg').textContent = 'No rows found. Columns must be: Order, Item, SKU, Qty, Location.'; $('listMsg').className = 'msg err'; return; }
+  orders = rows; scans = []; label = 'New list ' + new Date().toLocaleDateString('en-GB');
+  store.set('scanclose.orders', orders); store.set('scanclose.scans', scans); store.set('scanclose.label', label);
+  $('paste').value = ''; $('listMsg').className = 'msg';
+  $('listMsg').textContent = rows.length + ' lines loaded. Scans are empty.';
+  render();
+});
+$('resetBtn').addEventListener('click', () => {
+  orders = DEFAULT_ORDERS; scans = []; label = DEFAULT_LABEL;
+  store.set('scanclose.orders', orders); store.set('scanclose.scans', scans); store.set('scanclose.label', label);
+  $('listMsg').className = 'msg'; $('listMsg').textContent = 'The 02-12-26 list is back. Scans are empty.';
+  render();
+});
+$('photoLbl').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('photo').click(); } });
+
+/* ---------- barcode reading ---------- */
+let detector = null;
+try { if ('BarcodeDetector' in window) detector = new BarcodeDetector(); } catch(e){ detector = null; }
+let wasmReady = false, wasmBroken = false;
+try {
+  ZXingWASM.prepareZXingModule({overrides:{locateFile:(p, pre) => p.endsWith('.wasm') ? 'zxing_reader.wasm' : pre + p}, fireImmediately:true});
+  wasmReady = true;
+} catch(e){ wasmBroken = true; }
+async function zxRead(canvas, hard){
+  if (!wasmReady) return null;
+  try {
+    const d = canvas.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, canvas.width, canvas.height);
+    const r = await ZXingWASM.readBarcodes(d, {tryHarder:hard, maxNumberOfSymbols:1});
+    return r.length && r[0].text ? r[0].text : null;
+  } catch(e){ wasmBroken = true; return null; }
+}
+async function readCanvas(canvas, hard){
+  if (detector){
+    try { const r = await detector.detect(canvas); if (r && r.length && r[0].rawValue) return r[0].rawValue; } catch(e){}
+  }
+  return zxRead(canvas, hard);
+}
+let work = null;
+function toCanvas(src, w, h, max, reuse){
+  const k = Math.min(1, max / Math.max(w, h));
+  const c = reuse ? (work = work || document.createElement('canvas')) : document.createElement('canvas');
+  const cw = Math.round(w * k), ch = Math.round(h * k);
+  if (c.width !== cw) c.width = cw;
+  if (c.height !== ch) c.height = ch;
+  c.getContext('2d', {willReadFrequently:true}).drawImage(src, 0, 0, cw, ch);
+  return c;
+}
+
+$('photo').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  wake(); say('Reading photo…');
+  const url = URL.createObjectURL(f), img = new Image();
+  img.onload = async () => {
+    let code = await readCanvas(toCanvas(img, img.naturalWidth, img.naturalHeight, 2400), true);
+    if (!code && Math.max(img.naturalWidth, img.naturalHeight) > 2400) code = await readCanvas(toCanvas(img, img.naturalWidth, img.naturalHeight, 4096), true);
+    URL.revokeObjectURL(url);
+    if (code){ addScan(code); say('Scanned: ' + code); }
+    else if (wasmBroken && !detector) say('The barcode reader did not load on this phone. Type the number instead.', true);
+    else say('No barcode found in the photo. Get closer, use good light, or type the number.', true);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); say('Could not open the photo. Try again.', true); };
+  img.src = url;
+});
+
+/* Live scan: reads continuously. The same barcode is counted again only after it
+   has been out of view for GAP ms, so holding a piece still never double-counts,
+   and two pieces with the same barcode still count as two. */
+const GAP = 1200;
+let stream = null, loop = 0, lastCode = null, lastSeen = 0;
+async function tick(){
+  if (!stream) return;
+  const v = $('video');
+  if (v.videoWidth){
+    const code = await readCanvas(toCanvas(v, v.videoWidth, v.videoHeight, 1280, true), false);
+    const now = Date.now();
+    if (code){
+      if (code !== lastCode || now - lastSeen > GAP){ addScan(code); say('Scanned: ' + code + '. Show the next piece.'); }
+      lastCode = code; lastSeen = now;
+    }
+  }
+  if (stream) loop = setTimeout(tick, 40);
+}
+function stopCam(){
+  clearTimeout(loop);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $('cambox').classList.remove('on'); $('camBtn').textContent = 'Start live scan'; say('');
+}
+$('camBtn').addEventListener('click', async () => {
+  wake();
+  if (stream){ stopCam(); return; }
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no camera api');
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+    const v = $('video'); v.srcObject = stream; await v.play();
+    $('cambox').classList.add('on'); $('camBtn').textContent = 'Stop live scan';
+    lastCode = null; lastSeen = 0;
+    say('Scanning. Hold each barcode in front of the camera.'); tick();
+  } catch(err){
+    stream = null;
+    say('The camera could not be opened here. Allow camera access, or use "Scan from a photo" or type the number.', true);
+  }
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && stream) stopCam(); });
+
+render();
+</script>
+</body>
+</html>
