@@ -287,7 +287,7 @@ let lastState = null, lastInfo = {tag:'', ord:'', sub:''};
 
 function render(){
   const r = compute(orders, scans);
-  $('listinfo').textContent = label + ' · ' + r.ordersTotal + ' orders · ' + r.piecesTotal + ' pieces';
+  $('listinfo').textContent = label + ' · ' + r.ordersTotal + ' orders · ' + r.piecesTotal + ' pieces · v7';
   $('cOrders').textContent = r.ordersDone + ' / ' + r.ordersTotal;
   $('cPieces').textContent = r.piecesGot + ' / ' + r.piecesTotal;
   $('cPartial').textContent = r.partial;
