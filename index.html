@@ -68,7 +68,7 @@ button:focus-visible,.btn:focus-visible,input:focus-visible,textarea:focus-visib
 #photo{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 #cambox{display:none;flex-direction:column;gap:8px}
 #cambox.on{display:flex}
-#video{width:100%;max-height:44vh;border-radius:12px;background:#000;object-fit:cover}
+#video{width:100%;aspect-ratio:3/2;border-radius:12px;background:#000;object-fit:cover}
 .msg{font-size:14px;color:var(--muted);min-height:1.4em;margin:0}
 .msg.err{color:var(--bad);font-weight:500}
 
@@ -393,6 +393,8 @@ $('resetBtn').addEventListener('click', () => {
 $('photoLbl').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('photo').click(); } });
 
 /* ---------- barcode reading ---------- */
+const FORMATS = ['Code128','Code39','Code93','Codabar','ITF','EAN-13','EAN-8','UPC-A'];
+const OKPAT = /^[A-Za-z]{0,2}\d{4,9}(-\d{1,6})?$/;   // 81277, 0081277, R81277-0013
 let detector = null;
 try { if ('BarcodeDetector' in window) detector = new BarcodeDetector(); } catch(e){ detector = null; }
 let wasmReady = false, wasmBroken = false;
@@ -400,39 +402,87 @@ try {
   ZXingWASM.prepareZXingModule({overrides:{locateFile:(p, pre) => p.endsWith('.wasm') ? 'zxing_reader.wasm' : pre + p}, fireImmediately:true});
   wasmReady = true;
 } catch(e){ wasmBroken = true; }
-async function zxRead(canvas, hard){
-  if (!wasmReady) return null;
-  try {
-    const d = canvas.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, canvas.width, canvas.height);
-    const r = await ZXingWASM.readBarcodes(d, {tryHarder:hard, maxNumberOfSymbols:1});
-    return r.length && r[0].text ? r[0].text : null;
-  } catch(e){ wasmBroken = true; return null; }
-}
-async function readCanvas(canvas, hard){
-  if (detector){
-    try { const r = await detector.detect(canvas); if (r && r.length && r[0].rawValue) return r[0].rawValue; } catch(e){}
-  }
-  return zxRead(canvas, hard);
-}
-let work = null;
-function toCanvas(src, w, h, max, reuse){
-  const k = Math.min(1, max / Math.max(w, h));
-  const c = reuse ? (work = work || document.createElement('canvas')) : document.createElement('canvas');
-  const cw = Math.round(w * k), ch = Math.round(h * k);
-  if (c.width !== cw) c.width = cw;
-  if (c.height !== ch) c.height = ch;
-  c.getContext('2d', {willReadFrequently:true}).drawImage(src, 0, 0, cw, ch);
+
+/* Draw a region of the source, optionally turned by deg, onto a canvas no larger than max. */
+const pads = {};
+function draw(src, sx, sy, sw, sh, max, deg, key){
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.round(sw * k), h = Math.round(sh * k);
+  const c = key ? (pads[key] = pads[key] || document.createElement('canvas')) : document.createElement('canvas');
+  if (c.width !== w) c.width = w;
+  if (c.height !== h) c.height = h;
+  const g = c.getContext('2d', {willReadFrequently:true});
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  g.translate(w / 2, h / 2); g.rotate(deg * Math.PI / 180);
+  g.drawImage(src, sx, sy, sw, sh, -w / 2, -h / 2, w, h);
+  g.setTransform(1, 0, 0, 1, 0, 0);
   return c;
 }
+/* Black-and-white copy with long dark stretches turned white. Labels on dark fabric or
+   packaging have no white margin beside the first bar; this gives them one. */
+function clean(d, tf){
+  const w = d.width, h = d.height, a = d.data, n = w * h;
+  const lum = new Uint8Array(n), hist = new Uint32Array(256);
+  for (let i = 0, j = 0; i < n; i++, j += 4){ const y = (a[j] * 77 + a[j + 1] * 150 + a[j + 2] * 29) >> 8; lum[i] = y; hist[y]++; }
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sb = 0, wb = 0, best = 0, T = 128;
+  for (let i = 0; i < 256; i++){
+    wb += hist[i]; if (!wb) continue;
+    const wf = n - wb; if (!wf) break;
+    sb += i * hist[i];
+    const mb = sb / wb, mf = (sum - sb) / wf, v = wb * wf * (mb - mf) * (mb - mf);
+    if (v > best){ best = v; T = i; }
+  }
+  T = Math.round(T * (tf || 1));
+  const out = new ImageData(w, h), o = out.data, maxRun = Math.round(w * 0.07);
+  o.fill(255);
+  for (let y = 0; y < h; y++){
+    let x = 0; const row = y * w;
+    while (x < w){
+      if (lum[row + x] > T){ x++; continue; }
+      let e = x; while (e < w && lum[row + e] <= T) e++;
+      if (e - x <= maxRun && x > 0 && e < w) for (let q = x; q < e; q++){ const j = (row + q) * 4; o[j] = o[j + 1] = o[j + 2] = 0; }
+      x = e;
+    }
+  }
+  return out;
+}
+async function decode(canvas, filtered, tf){
+  if (!filtered && detector){
+    try { const r = await detector.detect(canvas); if (r && r.length && OKPAT.test((r[0].rawValue || '').trim())) return r[0].rawValue.trim(); } catch(e){}
+  }
+  if (!wasmReady) return null;
+  try {
+    let d = canvas.getContext('2d', {willReadFrequently:true}).getImageData(0, 0, canvas.width, canvas.height);
+    if (filtered) d = clean(d, tf);
+    const r = await ZXingWASM.readBarcodes(d, {tryHarder:true, formats:FORMATS, maxNumberOfSymbols:1});
+    const t = r.length ? String(r[0].text || '').trim() : '';
+    return OKPAT.test(t) ? t : null;
+  } catch(e){ wasmBroken = true; return null; }
+}
+const ANGLES = [0, -8, 8, -16, 16, -24, 24];
 
+/* Photo: try every angle, plain and cleaned, and keep the value read most often. */
+async function readPhoto(img){
+  const w = img.naturalWidth, h = img.naturalHeight, votes = {};
+  let top = null;
+  for (const deg of ANGLES) for (const f of [0, 1.2, 1]){
+    const code = await decode(draw(img, 0, 0, w, h, 2400, deg), f > 0, f);
+    if (!code) continue;
+    votes[code] = (votes[code] || 0) + 1;
+    if (!top || votes[code] > votes[top]) top = code;
+    if (votes[top] >= 3) return top;
+  }
+  return top;
+}
 $('photo').addEventListener('change', async e => {
   const f = e.target.files && e.target.files[0]; e.target.value = '';
   if (!f) return;
   wake(); say('Reading photo…');
   const url = URL.createObjectURL(f), img = new Image();
   img.onload = async () => {
-    let code = await readCanvas(toCanvas(img, img.naturalWidth, img.naturalHeight, 2400), true);
-    if (!code && Math.max(img.naturalWidth, img.naturalHeight) > 2400) code = await readCanvas(toCanvas(img, img.naturalWidth, img.naturalHeight, 4096), true);
+    const code = await readPhoto(img);
     URL.revokeObjectURL(url);
     if (code){ addScan(code); say('Scanned: ' + code); }
     else if (wasmBroken && !detector) say('The barcode reader did not load on this phone. Type the number instead.', true);
@@ -442,23 +492,38 @@ $('photo').addEventListener('change', async e => {
   img.src = url;
 });
 
-/* Live scan: reads continuously. The same barcode is counted again only after it
-   has been out of view for GAP ms, so holding a piece still never double-counts,
-   and two pieces with the same barcode still count as two. */
+/* Live scan. Each pass reads the part of the picture shown on screen, at a few angles,
+   plain and cleaned. A value is accepted once two reads agree. The same barcode counts
+   again only after it has been out of view for GAP ms, so holding a piece still never
+   double-counts, and two pieces with the same barcode still count as two. */
 const GAP = 1200;
-let stream = null, loop = 0, lastCode = null, lastSeen = 0;
+const LIVE = [[0,0],[0,1.2],[-8,0],[8,0],[-8,1.2],[8,1.2],[0,1],[-16,1.2],[16,1.2],[-16,0],[16,0]];
+let stream = null, loop = 0, step = 0, lastCode = null, lastSeen = 0, cand = null, candAt = 0;
+function region(v){
+  const w = v.videoWidth, h = v.videoHeight, box = v.getBoundingClientRect();
+  const ar = box.width && box.height ? box.width / box.height : 4 / 3;
+  let rw = w, rh = Math.round(w / ar);
+  if (rh > h){ rh = h; rw = Math.round(h * ar); }
+  return [Math.round((w - rw) / 2), Math.round((h - rh) / 2), rw, rh];
+}
 async function tick(){
   if (!stream) return;
   const v = $('video');
   if (v.videoWidth){
-    const code = await readCanvas(toCanvas(v, v.videoWidth, v.videoHeight, 1280, true), false);
-    const now = Date.now();
-    if (code){
-      if (code !== lastCode || now - lastSeen > GAP){ addScan(code); say('Scanned: ' + code + '. Show the next piece.'); }
-      lastCode = code; lastSeen = now;
+    const [sx, sy, sw, sh] = region(v);
+    for (let i = 0; i < 3 && stream; i++){
+      const [deg, f] = LIVE[step++ % LIVE.length];
+      const code = await decode(draw(v, sx, sy, sw, sh, 1400, deg, 'live'), f > 0, f);
+      if (!code) continue;
+      const now = Date.now();
+      if (code === lastCode && now - lastSeen <= GAP){ lastSeen = now; continue; }
+      if (cand === code && now - candAt < 2500){
+        cand = null; addScan(code); say('Scanned: ' + code + '. Show the next piece.');
+        lastCode = code; lastSeen = now;
+      } else { cand = code; candAt = now; step--; }   // read the same view again to confirm
     }
   }
-  if (stream) loop = setTimeout(tick, 40);
+  if (stream) loop = setTimeout(tick, 20);
 }
 function stopCam(){
   clearTimeout(loop);
@@ -473,8 +538,8 @@ $('camBtn').addEventListener('click', async () => {
     stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
     const v = $('video'); v.srcObject = stream; await v.play();
     $('cambox').classList.add('on'); $('camBtn').textContent = 'Stop live scan';
-    lastCode = null; lastSeen = 0;
-    say('Scanning. Hold each barcode in front of the camera.'); tick();
+    lastCode = null; lastSeen = 0; cand = null; step = 0;
+    say('Scanning. Fill the box with the barcode, about a hand-width away.'); tick();
   } catch(err){
     stream = null;
     say('The camera could not be opened here. Allow camera access, or use "Scan from a photo" or type the number.', true);
